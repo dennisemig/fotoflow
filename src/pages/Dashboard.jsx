@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
-import { hentKontaktliste, markerSelgerKontaktet } from '../lib/selger'
+import { hentKontaktliste } from '../lib/selger'
+import KontaktSelger from '../components/KontaktSelger'
 
 export default function Dashboard() {
   const [stats, setStats] = useState({ sager: 0, kunder: 0, freelancere: 0, kommende: 0 })
@@ -9,6 +10,8 @@ export default function Dashboard() {
   const [todos, setTodos] = useState([])
   const [newTodo, setNewTodo] = useState('')
   const [kontaktliste, setKontaktliste] = useState([])
+  const [kontaktSag, setKontaktSag] = useState(null)
+  const [smsBesked, setSmsBesked] = useState('')
   const [calSager, setCalSager] = useState([])
   const [calYear, setCalYear] = useState(new Date().getFullYear())
   const [calMonth, setCalMonth] = useState(new Date().getMonth())
@@ -52,11 +55,12 @@ export default function Dashboard() {
     setNewTodo('')
   }
 
-  async function selgerKontaktet(id) {
-    try {
-      await markerSelgerKontaktet(id)
-      setKontaktliste(l => l.filter(x => x.id !== id))
-    } catch (e) { alert('Kunne ikke gemme: ' + e.message) }
+  // Kaldes fra Kontakt sælger-dialogen når SMS er sendt, eller sælger er markeret uden SMS
+  function selgerKontaktet(id, sms) {
+    setKontaktSag(null)
+    setKontaktliste(l => l.filter(x => x.id !== id))
+    setSmsBesked(sms ? '✓ SMS sendt til sælger' : '✓ Sælger markeret som kontaktet')
+    setTimeout(() => setSmsBesked(''), 4000)
   }
 
   async function toggleTodo(id, done) {
@@ -86,6 +90,8 @@ const sagsForDay = day => {
   return (
     <div>
       <div className="page-title">Dashboard</div>
+      {smsBesked && <div style={{ background: '#f0fdf4', color: '#2e7d4f', border: '1px solid #2e7d4f', borderRadius: 8, padding: '8px 12px', fontSize: 13, marginBottom: 12 }}>{smsBesked}</div>}
+      {kontaktSag && <KontaktSelger sag={kontaktSag} onClose={() => setKontaktSag(null)} onDone={(_, { sms }) => selgerKontaktet(kontaktSag.id, sms)} />}
       <div className="grid4" style={{ marginBottom: 20 }}>
         {[
           { label: 'Sager i alt', val: stats.sager, icon: '📋', click: () => navigate('/sager') },
@@ -149,7 +155,7 @@ const sagsForDay = day => {
                   {s.selger_telefon
                     ? <a href={`tel:${s.selger_telefon.replace(/\s/g, '')}`} className="btn btn-primary btn-sm" style={{ textDecoration: 'none', whiteSpace: 'nowrap' }}>📞 {s.selger_telefon}</a>
                     : <span style={{ fontSize: 12, color: 'var(--muted)' }}>Intet tlf.</span>}
-                  <button className="btn btn-outline btn-sm" title="Markér sælger som kontaktet" onClick={() => selgerKontaktet(s.id)}>✓ Kontaktet</button>
+                  <button className="btn btn-outline btn-sm" title="Send SMS til sælger, eller markér som kontaktet" onClick={() => setKontaktSag(s)}>💬 Kontakt sælger</button>
                 </div>
               ))}
             </div>

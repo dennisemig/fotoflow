@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useToast, ToastContainer } from '../hooks/useToast'
 import BilledeGalleri from './BilledeGalleri'
 import SagMails from '../components/SagMails'
+import KontaktSelger from '../components/KontaktSelger'
 import { gemKmForSag } from '../lib/km'
 import { hentMaeglere, gemMaegler, tilfoejMaeglerHvisNy, normEmail } from '../lib/maeglere'
 import { venterPaaSelger, skalKontaktes, markerSelgerKontaktet } from '../lib/selger'
@@ -27,6 +28,7 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
   const [mwLoading, setMwLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [showBookModal, setShowBookModal] = useState(false)
+  const [kontaktSelgerÅben, setKontaktSelgerÅben] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [maeglere, setMaeglere] = useState([]) // kundens mæglere
@@ -255,7 +257,12 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
               ? <a href={`tel:${sag.selger_telefon.replace(/\s/g, '')}`} className="btn btn-primary btn-sm" style={{ textDecoration: 'none' }}>📞 {sag.selger_telefon}</a>
               : <span style={{ fontSize: 12, color: 'var(--muted)' }}>Intet telefonnummer</span>}
             <button className="btn btn-green btn-sm" onClick={() => setEditing(true)}>📅 Sæt dato</button>
-            <button className="btn btn-outline btn-sm" onClick={toggleSelgerKontaktet}>{sag.selger_kontaktet_at ? '↺ Sæt på kontaktlisten igen' : '✓ Sælger kontaktet'}</button>
+            {sag.selger_kontaktet_at
+              ? <>
+                  {sag.selger_telefon && <button className="btn btn-outline btn-sm" onClick={() => setKontaktSelgerÅben(true)}>💬 Send SMS igen</button>}
+                  <button className="btn btn-outline btn-sm" onClick={toggleSelgerKontaktet}>↺ Sæt på kontaktlisten igen</button>
+                </>
+              : <button className="btn btn-outline btn-sm" onClick={() => setKontaktSelgerÅben(true)}>💬 Kontakt sælger</button>}
           </div>
         </div>
       )}
@@ -535,6 +542,16 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
           )}
         </div>
       </div>
+
+      {kontaktSelgerÅben && (
+        <KontaktSelger sag={{ ...sag, id }} onClose={() => setKontaktSelgerÅben(false)}
+          onDone={(selger_kontaktet_at, { sms }) => {
+            setKontaktSelgerÅben(false)
+            setSag(s => ({ ...s, selger_kontaktet_at }))
+            onChanged?.()
+            toast(sms ? '✓ SMS sendt til sælger' : '✓ Sælger markeret som kontaktet')
+          }} />
+      )}
 
       {showBookModal && (
         <div className="modal-bg" onClick={e => e.target === e.currentTarget && setShowBookModal(false)}>
