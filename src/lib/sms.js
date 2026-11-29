@@ -1,14 +1,19 @@
 import { supabase } from './supabase'
 import { markerSelgerKontaktet } from './selger'
+import { datoTekst } from './ledighed'
 
-// Standardtekst til sælger. Dennis kan rette den i dialogen før den sendes.
-export function standardSelgerSms(sag) {
+// Standardtekst til sælger. datoer = forslag fra hentLedigeDatoer (src/lib/ledighed.js).
+// Dennis kan rette teksten i dialogen før den sendes.
+export function standardSelgerSms(sag, datoer = []) {
   const fornavn = String(sag?.selger_navn || '').trim().split(/\s+/)[0]
   const adresse = String(sag?.adresse || '').split(',')[0].trim() || 'din bolig'
   const maegler = sag?.maegler_firma ? ` for ${sag.maegler_firma}` : ''
+  const forslag = datoer.length
+    ? `Jeg kan tilbyde:\n${datoer.map(d => '- ' + datoTekst(d)).join('\n')}\n\nPasser en af dem? Ellers skriv gerne hvornår det passer dig.`
+    : 'Hvornår passer det dig? Skriv gerne et par datoer og tidspunkter, så finder vi en tid.'
   return `Hej${fornavn ? ' ' + fornavn : ''}
 
-Jeg er fotograf hos Vania og skal fotografere ${adresse}${maegler}. Hvornår passer det dig? Skriv gerne et par datoer og tidspunkter, så finder vi en tid.
+Jeg er fotograf hos Vania og skal fotografere ${adresse}${maegler}. ${forslag}
 
 Mvh Dennis Emig, Vania
 +45 4245 5471`
