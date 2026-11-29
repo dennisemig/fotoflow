@@ -17,7 +17,7 @@ export default function KontaktSelger({ sag, onClose, onDone }) {
   // Foreslå 3 ledige datoer fra kalenderen i teksten
   useEffect(() => {
     let aktiv = true
-    hentLedigeDatoer({ antal: 3 })
+    hentLedigeDatoer()
       .catch(e => { console.error('Ledige datoer:', e); return [] })
       .then(d => { if (!aktiv) return; setDatoer(d); setTekst(standardSelgerSms(sag, d)) })
     return () => { aktiv = false }

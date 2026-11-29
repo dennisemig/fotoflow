@@ -29,9 +29,10 @@ function ledigeSlots(slots, optaget) {
 }
 
 // Returnerer [{ dato: 'YYYY-MM-DD', fra: 'HH:MM', til: 'HH:MM', heltLedig }]
-// fraOmDage: første dag der foreslås (2 = i overmorgen, så sælger kan nå at svare).
-// Foretrækker helt ledige dage og spreder forslagene, så de ikke alle ligger i træk.
-export async function hentLedigeDatoer({ antal = 3, fraOmDage = 2, dageFrem = 28 } = {}) {
+// Sælger skal have tid til at gøre boligen klar, så forslagene er:
+// første ledige dag fra om 3 dage, første ledige dag fra om en uge, og en ledig dag midt imellem.
+export async function hentLedigeDatoer({ foersteOmDage = 3, sidsteOmDage = 7, dageFrem = 28 } = {}) {
+  const fraOmDage = foersteOmDage
   const start = new Date(); start.setHours(12, 0, 0, 0); start.setDate(start.getDate() + fraOmDage)
   const slut = new Date(start); slut.setDate(slut.getDate() + dageFrem)
   const [{ data: sager }, { data: blok }, { data: indst }] = await Promise.all([
@@ -60,16 +61,17 @@ export async function hentLedigeDatoer({ antal = 3, fraOmDage = 2, dageFrem = 28
     kandidater.push({ dato, fra: hhmm(ledige[0]), til: hhmm(til), heltLedig: dagensOptaget.length === 0 })
   }
 
-  // Vælg: helst helt ledige dage, mindst én dag imellem; fyld op med resten
-  const valgt = []
-  const afstandOk = k => valgt.every(v => Math.abs(new Date(v.dato) - new Date(k.dato)) >= 2 * 864e5)
-  for (const krav of [k => k.heltLedig && afstandOk(k), k => afstandOk(k), () => true]) {
-    for (const k of kandidater) {
-      if (valgt.length >= antal) break
-      if (!valgt.includes(k) && krav(k)) valgt.push(k)
-    }
-  }
-  return valgt.sort((a, b) => a.dato.localeCompare(b.dato))
+  if (!kandidater.length) return []
+  const dageTil = k => Math.round((new Date(k.dato + 'T12:00:00') - start) / 864e5) + fraOmDage
+  const foerste = kandidater[0]
+  const sidste = kandidater.find(k => dageTil(k) >= Math.max(sidsteOmDage, dageTil(foerste) + 2))
+  if (!sidste) return [foerste]
+  const midt = (dageTil(foerste) + dageTil(sidste)) / 2
+  const imellem = kandidater
+    .filter(k => dageTil(k) > dageTil(foerste) && dageTil(k) < dageTil(sidste))
+    .sort((x, y) => Math.abs(dageTil(x) - midt) - Math.abs(dageTil(y) - midt))[0]
+    || kandidater.find(k => dageTil(k) > dageTil(sidste))
+  return [foerste, imellem, sidste].filter(Boolean).sort((x, y) => x.dato.localeCompare(y.dato))
 }
 
 // "tirsdag d. 2. dec. kl. 8-16"
