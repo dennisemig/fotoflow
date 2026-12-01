@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useToast, ToastContainer } from '../hooks/useToast'
+import { hentPrisgrundlag, linjerForSag, sumLinjer } from '../lib/faktura'
+import FakturerModal from '../components/FakturerModal'
 
 export default function Fakturaer() {
   const [sager, setSager] = useState([])
@@ -11,6 +13,9 @@ export default function Fakturaer() {
   const [søgning, setSøgning] = useState('')
   const [sortering, setSortering] = useState('dato_desc')
   const [valgtFirma, setValgtFirma] = useState(null)
+  const [grundlag, setGrundlag] = useState({ pakker: [], tillaeg: [], kundePriser: [] })
+  const [valgte, setValgte] = useState(() => new Set())
+  const [visFakturer, setVisFakturer] = useState(false)
   const navigate = useNavigate()
   const { toasts, toast } = useToast()
 
@@ -18,17 +23,21 @@ export default function Fakturaer() {
 
   async function fetchSager() {
     setLoading(true)
-    let query = supabase.from('sager')
-      .select('id, adresse, dato, status, maegler_navn, maegler_firma, maegler_email, kunde_id, faktureret, faktureret_dato, created_at, maegler_sagsnummer, kunder(navn)')
-      .order('dato', { ascending: false })
-
-    if (filter === 'faktureret') query = query.eq('faktureret', true)
-    if (filter === 'ikke-faktureret') query = query.or('faktureret.is.null,faktureret.eq.false')
-
-    const { data, error } = await query
+    const basis = 'id, adresse, dato, status, maegler_navn, maegler_firma, maegler_email, kunde_id, faktureret, faktureret_dato, created_at, maegler_sagsnummer, pakke, tillaeg'
+    const byg = (kolonner) => {
+      let q = supabase.from('sager').select(kolonner).order('dato', { ascending: false })
+      if (filter === 'faktureret') q = q.eq('faktureret', true)
+      if (filter === 'ikke-faktureret') q = q.or('faktureret.is.null,faktureret.eq.false')
+      return q
+    }
+    let { data, error } = await byg(`${basis}, faktura_linjer, billy_faktura_id, kunder(id, navn, email, billy_contact_id)`)
+    // Kolonnerne fra supabase-fakturering.sql findes ikke endnu → hent uden dem
+    if (error) ({ data, error } = await byg(`${basis}, kunder(id, navn, email)`))
     if (error) console.error(error)
     const sagerData = data || []
     setSager(sagerData)
+    setValgte(v => new Set([...v].filter(id => sagerData.some(s => s.id === id && !s.faktureret))))
+    hentPrisgrundlag(sagerData.map(s => s.kunde_id)).then(setGrundlag).catch(e => console.error('Priser:', e))
 
     // Hent ydelser for alle sager
     if (sagerData.length > 0) {
@@ -58,6 +67,7 @@ export default function Fakturaer() {
       faktureret_dato: nyVærdi ? new Date().toISOString() : null
     }).eq('id', sag.id)
     setSager(s => s.map(x => x.id === sag.id ? { ...x, faktureret: nyVærdi, faktureret_dato: nyVærdi ? new Date().toISOString() : null } : x))
+    if (nyVærdi) setValgte(v => { const n = new Set(v); n.delete(sag.id); return n })
     toast(nyVærdi ? '✓ Markeret som faktureret' : '✓ Fakturering fjernet')
   }
 
@@ -73,9 +83,21 @@ export default function Fakturaer() {
   const getFirma = s => s.maegler_firma || s.kunder?.navn || null
   const getNavn = s => s.maegler_navn || s.kunder?.navn || null
 
-  const getSagTotal = sag => {
-    const ydelser = sagYdelser[sag.id] || []
-    return ydelser.reduce((sum, y) => sum + (y.pris * y.antal), 0)
+  // Linjer fra prislisten / rettede priser. Ældre sager med sag_ydelser bruger dem, hvis intet andet findes.
+  const getLinjer = sag => {
+    const linjer = linjerForSag(sag, grundlag)
+    if (linjer.length) return linjer
+    return (sagYdelser[sag.id] || []).map(y => ({ tekst: y.navn, pris: (Number(y.pris) || 0) * (y.antal || 1) }))
+  }
+  const getSagTotal = sag => sumLinjer(getLinjer(sag))
+
+  const valgteSager = sager.filter(s => valgte.has(s.id))
+  const valgtKundeId = valgteSager[0]?.kunde_id || null
+  function toggleValgt(s) {
+    if (s.faktureret) return
+    if (!s.kunde_id) { toast('Sagen har ingen kunde – vælg kunden på sagen først', 'error'); return }
+    if (!valgte.has(s.id) && valgtKundeId && s.kunde_id !== valgtKundeId) { toast('Vælg kun sager for samme kunde – én faktura pr. kunde', 'error'); return }
+    setValgte(v => { const n = new Set(v); n.has(s.id) ? n.delete(s.id) : n.add(s.id); return n })
   }
 
   const filtered = sager
@@ -94,6 +116,15 @@ export default function Fakturaer() {
       if (sortering === 'firma') return (getFirma(a) || '').localeCompare(getFirma(b) || '')
       return 0
     })
+
+  const kanVaelges = filtered.filter(s => !s.faktureret && s.kunde_id)
+  const alleValgt = kanVaelges.length > 0 && kanVaelges.every(s => valgte.has(s.id))
+  function toggleAlle() {
+    if (alleValgt) { setValgte(new Set()); return }
+    const kunder = new Set(kanVaelges.map(s => s.kunde_id))
+    if (kunder.size > 1) { toast('Listen har sager for flere kunder – vælg et firma ovenfor eller søg først', 'error'); return }
+    setValgte(new Set(kanVaelges.map(s => s.id)))
+  }
 
   const ikkeFaktureret = sager.filter(s => !s.faktureret).length
   const faktureret = sager.filter(s => s.faktureret).length
@@ -116,6 +147,16 @@ export default function Fakturaer() {
     <div>
       <ToastContainer toasts={toasts} />
       <div className="page-title">Fakturaer</div>
+      {visFakturer && valgteSager.length > 0 && (
+        <FakturerModal
+          kunde={valgteSager[0].kunder || { id: valgtKundeId, navn: valgteSager[0].maegler_firma || 'Kunde' }}
+          sager={valgteSager.map(s => ({ ...s, _linjer: getLinjer(s) }))}
+          grundlag={grundlag}
+          toast={toast}
+          onClose={() => setVisFakturer(false)}
+          onDone={besked => { setVisFakturer(false); if (besked) { setValgte(new Set()); toast(besked) } fetchSager() }}
+        />
+      )}
 
       {/* STATISTIK */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 16 }}>
@@ -218,6 +259,17 @@ export default function Fakturaer() {
         </select>
       </div>
 
+      {/* VALGTE SAGER → FAKTURA */}
+      {valgte.size > 0 && (
+        <div className="card" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12, background: '#eef2f6', position: 'sticky', top: 64, zIndex: 5 }}>
+          <div style={{ flex: 1, fontSize: 13 }}>
+            <b>{valgte.size} sag{valgte.size !== 1 ? 'er' : ''} valgt</b> · {valgteSager[0]?.kunder?.navn || 'Kunde'} · {valgteSager.reduce((s, x) => s + getSagTotal(x), 0).toLocaleString('da-DK')} kr. ex moms
+          </div>
+          <button className="btn btn-outline btn-sm" onClick={() => setValgte(new Set())}>Ryd</button>
+          <button className="btn btn-primary btn-sm" onClick={() => setVisFakturer(true)}>🧾 Fakturér valgte</button>
+        </div>
+      )}
+
       {/* LISTE */}
       <div className="card">
         {loading ? (
@@ -229,6 +281,9 @@ export default function Fakturaer() {
             <table>
               <thead>
                 <tr>
+                  <th style={{ width: 28 }}>
+                    {kanVaelges.length > 0 && <input type="checkbox" checked={alleValgt} onChange={toggleAlle} title="Vælg alle (samme kunde)" style={{ width: 16, height: 16, accentColor: 'var(--pr)' }} />}
+                  </th>
                   <th>Dato</th>
                   <th>Adresse</th>
                   <th>Sagsnr.</th>
@@ -243,9 +298,16 @@ export default function Fakturaer() {
               <tbody>
                 {filtered.map(s => {
                   const total = getSagTotal(s)
-                  const ydelser = sagYdelser[s.id] || []
+                  const linjer = getLinjer(s)
                   return (
-                    <tr key={s.id}>
+                    <tr key={s.id} style={valgte.has(s.id) ? { background: '#eef2f6' } : undefined}>
+                      <td>
+                        {!s.faktureret && (
+                          <input type="checkbox" checked={valgte.has(s.id)} onChange={() => toggleValgt(s)}
+                            title={s.kunde_id ? 'Vælg til faktura' : 'Sagen har ingen kunde'}
+                            style={{ width: 16, height: 16, accentColor: 'var(--pr)', opacity: s.kunde_id ? 1 : .35 }} />
+                        )}
+                      </td>
                       <td style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
                         {s.dato ? new Date(s.dato + 'T12:00:00').toLocaleDateString('da-DK') : '—'}
                       </td>
@@ -261,8 +323,8 @@ export default function Fakturaer() {
                         {total > 0 ? (
                           <div>
                             <div style={{ fontWeight: 600, fontSize: 13 }}>{total.toLocaleString('da-DK')} kr.</div>
-                            {ydelser.length > 0 && (
-                              <div style={{ fontSize: 11, color: 'var(--muted)' }}>{ydelser.map(y => y.navn).join(', ')}</div>
+                            {linjer.length > 0 && (
+                              <div style={{ fontSize: 11, color: 'var(--muted)' }}>{linjer.map(l => l.tekst).join(', ')}{Array.isArray(s.faktura_linjer) && s.faktura_linjer.length ? ' · rettet' : ''}</div>
                             )}
                           </div>
                         ) : (
@@ -278,6 +340,7 @@ export default function Fakturaer() {
                         {s.faktureret ? (
                           <div style={{ fontSize: 12, color: '#2e7d4f', fontWeight: 600 }}>
                             ✅ {s.faktureret_dato ? new Date(s.faktureret_dato).toLocaleDateString('da-DK') : ''}
+                            {s.billy_faktura_id && <div style={{ fontSize: 10, fontWeight: 500, color: 'var(--muted)' }}>Billy-kladde</div>}
                           </div>
                         ) : (
                           <div style={{ fontSize: 12, color: '#e53e3e' }}>⏳ Afventer</div>

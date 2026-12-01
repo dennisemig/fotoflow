@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useToast, ToastContainer } from '../hooks/useToast'
 import { hentMaeglere, gemMaegler, sletMaegler, normEmail } from '../lib/maeglere'
+import KundePrisliste from '../components/KundePrisliste'
 
 export default function KundeProfil() {
   const { id } = useParams()
@@ -212,6 +213,9 @@ export default function KundeProfil() {
           </div>
         </div>
 
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <KundePrisliste kundeId={id} toast={toast} />
+
         {/* MINDWORKING INDSTILLINGER */}
         <div className="card">
           <div className="section-hd">Mindworking</div>
@@ -263,6 +267,7 @@ export default function KundeProfil() {
           <button className="btn btn-primary btn-sm" onClick={handleSaveMw} disabled={savingMw}>
             {savingMw ? 'Gemmer...' : '💾 Gem Mindworking indstillinger'}
           </button>
+        </div>
         </div>
       </div>
     </div>

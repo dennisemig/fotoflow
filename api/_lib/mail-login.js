@@ -28,7 +28,7 @@ async function erFreelancer(user, token) {
 }
 
 // Returnerer brugeren, eller sender 401/403 og returnerer null.
-export async function kraevAdminLogin(req, res) {
+export async function kraevAdminLogin(req, res, { hvad = 'mails' } = {}) {
   const m = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i)
   let user = null
   try { if (m) user = await hentBruger(m[1]) } catch (e) { console.error('Login-tjek fejlede:', e) }
@@ -37,7 +37,7 @@ export async function kraevAdminLogin(req, res) {
     return null
   }
   if (await erFreelancer(user, m[1])) {
-    res.status(403).json({ error: 'Kun administrator har adgang til mails' })
+    res.status(403).json({ error: `Kun administrator har adgang til ${hvad}` })
     return null
   }
   return user
