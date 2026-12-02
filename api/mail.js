@@ -225,10 +225,11 @@ async function vedhaeftning(klient, res, { mappe = 'INBOX', uid, part }) {
 }
 
 // Flytter en mail til papirkurven (sletter aldrig permanent – den kan hentes tilbage i Roundcube)
+const findPapirkurv = m => (m.find(x => x.special === '\\Trash') || m.find(x => /(^|\.)(trash|papirkurv|deleted messages|deleted items)$/i.test(x.sti)))?.sti
+
 async function slet(klient, { mappe = 'INBOX', uid }) {
   if (!uid) throw Object.assign(new Error('Mail mangler'), { status: 400 })
-  const m = await mapper(klient)
-  const papirkurv = (m.find(x => x.special === '\\Trash') || m.find(x => /(^|\.)(trash|papirkurv|deleted messages|deleted items)$/i.test(x.sti)))?.sti
+  const papirkurv = findPapirkurv(await mapper(klient))
   if (!papirkurv) throw Object.assign(new Error('Fandt ingen papirkurv på mailserveren'), { status: 500 })
   if (papirkurv === mappe) throw Object.assign(new Error('Mailen ligger allerede i papirkurven'), { status: 400 })
   const lock = await klient.getMailboxLock(mappe)
@@ -236,6 +237,17 @@ async function slet(klient, { mappe = 'INBOX', uid }) {
     const r = await klient.messageMove(String(uid), papirkurv, { uid: true })
     if (!r) throw Object.assign(new Error('Mailen findes ikke længere'), { status: 404 })
     return { ok: true, papirkurv }
+  } finally { lock.release() }
+}
+
+// Flytter en mail fra papirkurven tilbage til indbakken
+async function gendan(klient, { mappe, uid }) {
+  if (!uid || !mappe) throw Object.assign(new Error('Mail mangler'), { status: 400 })
+  const lock = await klient.getMailboxLock(mappe)
+  try {
+    const r = await klient.messageMove(String(uid), 'INBOX', { uid: true })
+    if (!r) throw Object.assign(new Error('Mailen findes ikke længere'), { status: 404 })
+    return { ok: true }
   } finally { lock.release() }
 }
 
@@ -304,6 +316,9 @@ export default async function handler(req, res) {
         case 'slet':
           if (req.method !== 'POST') throw Object.assign(new Error('Brug POST'), { status: 405 })
           return await slet(klient, req.body || {})
+        case 'gendan':
+          if (req.method !== 'POST') throw Object.assign(new Error('Brug POST'), { status: 405 })
+          return await gendan(klient, req.body || {})
         case 'ulaeste': {
           const st = await klient.status('INBOX', { unseen: true })
           return { ulaeste: st.unseen || 0 }

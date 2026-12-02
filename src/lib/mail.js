@@ -21,6 +21,7 @@ async function kald(action, { query = {}, body } = {}) {
 export const hentMapper = () => kald('mapper')
 export const hentUlaeste = () => kald('ulaeste')
 export const sletMail = (mappe, uid) => kald('slet', { body: { mappe, uid } })
+export const gendanMail = (mappe, uid) => kald('gendan', { body: { mappe, uid } })
 // Sendes når mails er læst/hentet, så tallet i menuen opdateres med det samme
 export const meldMailsAendret = () => window.dispatchEvent(new Event('fotoflow-mails'))
 export const hentListe = ({ mappe, side, q }) => kald('liste', { query: { mappe, side, q } })
