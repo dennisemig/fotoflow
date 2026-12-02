@@ -5,6 +5,7 @@ import { hentMapper, hentListe, hentLinks, hentSagerTilMatch } from '../lib/mail
 import { matchMails, mailNoegle, deltagere } from '../lib/mailMatch'
 import MailVisning, { fmtDato, navnAf } from '../components/MailVisning'
 import NyMail from '../components/NyMail'
+import { lydSlaaetTil, saetLyd } from '../lib/ding'
 
 const DELT_MIN_BREDDE = 1100
 
@@ -31,6 +32,7 @@ export default function Mails() {
   const [links, setLinks] = useState([])
   const [valgt, setValgt] = useState(null)
   const [nyMail, setNyMail] = useState(false)
+  const [lyd, setLyd] = useState(lydSlaaetTil)
   const [bred, setBred] = useState(() => window.innerWidth >= DELT_MIN_BREDDE)
   const { toasts, toast } = useToast()
 
@@ -184,7 +186,11 @@ IMAP_HOST = cp17.nordicway.dk`}</pre>
       {!(valgt && !bred) && (
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div className="page-title">Mails</div>
-          <button className="btn btn-primary" style={{ marginBottom: 20 }} onClick={() => setNyMail(true)}>✉ Ny mail</button>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+            <button className="btn btn-outline" title={lyd ? 'Lyd ved nye mails er slået til' : 'Lyd ved nye mails er slået fra'}
+              onClick={() => { saetLyd(!lyd); setLyd(!lyd) }}>{lyd ? '🔔 Lyd til' : '🔕 Lyd fra'}</button>
+            <button className="btn btn-primary" onClick={() => setNyMail(true)}>✉ Ny mail</button>
+          </div>
         </div>
       )}
       {nyMail && <NyMail onLuk={() => setNyMail(false)} onSendt={() => hent({ stille: true })} toast={toast} />}

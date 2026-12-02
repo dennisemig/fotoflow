@@ -3,6 +3,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { supabase } from '../lib/supabase'
 import { hentUlaeste } from '../lib/mail'
+import { ding, lydSlaaetTil } from '../lib/ding'
 
 // Under denne bredde ligger menuen skjult og glider ind over indholdet, når man trykker ☰
 const MOBIL_BREDDE = 900
@@ -33,13 +34,19 @@ export default function Layout() {
     return () => clearInterval(interval)
   }, [])
 
-  // Ulæste mails i indbakken – tjekkes hvert minut, mens fanen er synlig.
-  // Er mail ikke sat op (eller er man freelancer), stoppes der stille.
+  // Ulæste mails i indbakken – tjekkes hvert minut (også når fanen ligger i baggrunden,
+  // så "ding" lyder ved nye mails). Er mail ikke sat op (eller er man freelancer), stoppes der stille.
   useEffect(() => {
     let stop = false
+    let forrige = null
     async function tjek() {
-      if (stop || document.hidden) return
-      try { setUlaesteMails((await hentUlaeste()).ulaeste) }
+      if (stop) return
+      try {
+        const antal = (await hentUlaeste()).ulaeste
+        if (forrige !== null && antal > forrige && lydSlaaetTil()) ding()
+        forrige = antal
+        setUlaesteMails(antal)
+      }
       catch (e) { if (e.ikkeOpsat || /administrator|logget ind/i.test(e.message)) stop = true }
     }
     tjek()
