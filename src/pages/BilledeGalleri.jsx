@@ -9,16 +9,9 @@ const TAGS = [
   'Udestue', 'Udsigt', 'Værelse', 'Walk-in'
 ]
 
-// Egne tags huskes i browseren, så de kan genbruges på andre sager
-const EGNE_NØGLE = 'fotoflow_egne_tags'
-function hentEgneTags() {
-  try { const l = JSON.parse(localStorage.getItem(EGNE_NØGLE) || '[]'); return Array.isArray(l) ? l.filter(t => typeof t === 'string') : [] } catch { return [] }
-}
-function gemEgetTag(tag) {
-  const l = [tag, ...hentEgneTags().filter(t => t.toLowerCase() !== tag.toLowerCase())].slice(0, 30)
-  try { localStorage.setItem(EGNE_NØGLE, JSON.stringify(l)) } catch {}
-  return l
-}
+// Egne tags gælder kun den enkelte sag: de findes kun på sagens billeder og huskes ikke andre steder.
+// (Ryd op efter en tidligere version, der huskede egne tags i browseren på tværs af sager.)
+try { localStorage.removeItem('fotoflow_egne_tags') } catch {}
 // Retter skrivemåden til et eksisterende tag, hvis det kun afviger på store/små bogstaver
 const rensTag = (t, kendte) => {
   const r = String(t || '').trim().replace(/\s+/g, ' ').slice(0, 40)
@@ -34,7 +27,6 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
   const [editTag, setEditTag] = useState(null)
   const [sending, setSending] = useState(false)
   const [showBulkTag, setShowBulkTag] = useState(false)
-  const [egneTags, setEgneTags] = useState(hentEgneTags)
   const [nytTag, setNytTag] = useState('') // feltet i "Tag valgte"
   const [egetTagFor, setEgetTagFor] = useState(null) // billede-id hvor der skrives et eget tag
   const [egetTagTekst, setEgetTagTekst] = useState('')
@@ -199,16 +191,14 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
   })
 
   const alleValgt = uploads.length > 0 && valgte.size === uploads.length
-  // Faste tags + egne tags (gemte og dem, der allerede bruges på sagens billeder)
+  // Faste tags + egne tags, der bruges på denne sags billeder
   const alleTags = [...TAGS]
-  for (const t of [...egneTags, ...uploads.map(u => u.bruger_tag)]) if (t && !alleTags.some(k => k.toLowerCase() === t.toLowerCase())) alleTags.push(t)
+  for (const t of uploads.map(u => u.bruger_tag)) if (t && !alleTags.some(k => k.toLowerCase() === t.toLowerCase())) alleTags.push(t)
   alleTags.sort((a, b) => a.localeCompare(b, 'da'))
 
   function brugEgetTag(tekst) {
     const t = rensTag(tekst, alleTags)
-    if (!t) return null
-    if (!TAGS.includes(t)) setEgneTags(gemEgetTag(t))
-    return t
+    return t || null
   }
 
   const tagColor = tag => {
