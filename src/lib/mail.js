@@ -20,8 +20,10 @@ async function kald(action, { query = {}, body } = {}) {
 
 export const hentMapper = () => kald('mapper')
 export const hentUlaeste = () => kald('ulaeste')
-export const sletMail = (mappe, uid) => kald('slet', { body: { mappe, uid } })
-export const gendanMail = (mappe, uid) => kald('gendan', { body: { mappe, uid } })
+// uid kan være én uid eller en liste af uids
+const uidBody = (mappe, uid) => Array.isArray(uid) ? { mappe, uids: uid } : { mappe, uid }
+export const sletMail = (mappe, uid) => kald('slet', { body: uidBody(mappe, uid) })
+export const gendanMail = (mappe, uid) => kald('gendan', { body: uidBody(mappe, uid) })
 // Sendes når mails er læst/hentet, så tallet i menuen opdateres med det samme
 export const meldMailsAendret = () => window.dispatchEvent(new Event('fotoflow-mails'))
 export const hentListe = ({ mappe, side, q }) => kald('liste', { query: { mappe, side, q } })

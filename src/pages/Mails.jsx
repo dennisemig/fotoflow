@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useToast, ToastContainer } from '../hooks/useToast'
-import { hentMapper, hentListe, hentLinks, hentSagerTilMatch } from '../lib/mail'
+import { hentMapper, hentListe, hentLinks, hentSagerTilMatch, sletMail, gendanMail, meldMailsAendret } from '../lib/mail'
 import { matchMails, mailNoegle, deltagere } from '../lib/mailMatch'
 import MailVisning, { fmtDato, navnAf } from '../components/MailVisning'
 import NyMail from '../components/NyMail'
@@ -35,6 +35,8 @@ export default function Mails() {
   const [links, setLinks] = useState([])
   const [valgt, setValgt] = useState(null)
   const [nyMail, setNyMail] = useState(false)
+  const [markeret, setMarkeret] = useState(() => new Set()) // nøgler `mappe:uid` for afkrydsede mails
+  const [flytter, setFlytter] = useState(false)
   const [lyd, setLyd] = useState(lydSlaaetTil)
   const [bred, setBred] = useState(() => window.innerWidth >= DELT_MIN_BREDDE)
   const { toasts, toast } = useToast()
@@ -68,6 +70,7 @@ export default function Mails() {
   }, [mappe, side, q])
 
   useEffect(() => { hent() }, [hent])
+  useEffect(() => { setMarkeret(new Set()) }, [mappe, side, q])
 
   // Tjek for nye mails hvert minut, mens siden er åben og fanen er synlig
   useEffect(() => {
@@ -89,6 +92,39 @@ export default function Mails() {
   const sagAf = id => sager.find(s => s.id === id)
   const sider = data ? Math.max(1, Math.ceil(data.total / data.prSide)) : 1
   const erSendt = /sent$/i.test(mappe) || mapper.find(m => m.sti === mappe)?.special === '\\Sent'
+
+  const iPapirkurvNu = erPapirkurv(mapper.find(x => x.sti === mappe))
+  const nøgle = m => `${m.mappe}:${m.uid}`
+  const markerede = mails.filter(m => markeret.has(nøgle(m)))
+  const alleMarkeret = mails.length > 0 && markerede.length === mails.length
+
+  function skiftMarkering(m) {
+    setMarkeret(s => { const n = new Set(s); n.has(nøgle(m)) ? n.delete(nøgle(m)) : n.add(nøgle(m)); return n })
+  }
+
+  // Sletter (til papirkurv) eller gendanner (til indbakke) alle afkrydsede mails
+  async function flytMarkerede() {
+    const valgte = markerede
+    if (!valgte.length) return
+    const tekst = valgte.length === 1 ? '1 mail' : `${valgte.length} mails`
+    if (!iPapirkurvNu && !confirm(`Flyt ${tekst} til papirkurven?`)) return
+    setFlytter(true)
+    try {
+      const prMappe = {}
+      for (const m of valgte) (prMappe[m.mappe] ||= []).push(m.uid)
+      for (const [mp, uids] of Object.entries(prMappe)) await (iPapirkurvNu ? gendanMail(mp, uids) : sletMail(mp, uids))
+      const væk = new Set(valgte.map(nøgle))
+      setData(d => ({ ...d, total: Math.max(0, d.total - væk.size), mails: d.mails.filter(x => !væk.has(nøgle(x))) }))
+      if (valgt && væk.has(nøgle(valgt))) setValgt(null)
+      setMarkeret(new Set())
+      meldMailsAendret()
+      toast(iPapirkurvNu ? `↩ ${tekst} flyttet tilbage til indbakken` : `🗑 ${tekst} flyttet til papirkurven`)
+    } catch (e) {
+      toast(e.message)
+      hent({ stille: true })
+    }
+    setFlytter(false)
+  }
 
   function åbn(m) {
     setValgt(m)
@@ -129,6 +165,23 @@ IMAP_HOST = cp17.nordicway.dk`}</pre>
       </form>
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {mails.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--brd)', background: markerede.length ? 'var(--pr-light, #eef4f8)' : 'var(--bg)', fontSize: 13, minHeight: 44 }}>
+            <input type="checkbox" checked={alleMarkeret} ref={el => { if (el) el.indeterminate = markerede.length > 0 && !alleMarkeret }}
+              onChange={() => setMarkeret(alleMarkeret ? new Set() : new Set(mails.map(nøgle)))}
+              title={alleMarkeret ? 'Fjern markering' : 'Vælg alle på siden'} style={{ width: 16, height: 16, cursor: 'pointer', margin: 0 }} />
+            {markerede.length === 0
+              ? <span style={{ color: 'var(--muted)' }}>Vælg mails for at {iPapirkurvNu ? 'gendanne' : 'slette'} flere på én gang</span>
+              : <>
+                  <span style={{ fontWeight: 600 }}>{markerede.length} valgt</span>
+                  <button className={`btn btn-sm ${iPapirkurvNu ? 'btn-primary' : 'btn-outline'}`} disabled={flytter} onClick={flytMarkerede}
+                    style={iPapirkurvNu ? undefined : { color: 'var(--red, #b91c1c)', borderColor: 'var(--red, #b91c1c)' }}>
+                    {flytter ? 'Flytter...' : iPapirkurvNu ? '↩ Gendan valgte' : '🗑 Slet valgte'}
+                  </button>
+                  <button className="btn btn-outline btn-sm" disabled={flytter} onClick={() => setMarkeret(new Set())}>Fjern valg</button>
+                </>}
+          </div>
+        )}
         {henter && !data && <div style={{ padding: 30, textAlign: 'center', color: 'var(--muted)' }}>Henter mails...</div>}
         {fejl && <div className="warn-box" style={{ margin: 12 }}>⚠ {fejl.message}</div>}
         {data && mails.length === 0 && <div className="empty-state"><div className="empty-icon">✉</div>{q ? 'Ingen mails matcher søgningen' : 'Ingen mails'}</div>}
@@ -137,9 +190,14 @@ IMAP_HOST = cp17.nordicway.dk`}</pre>
           const sikker = r.filter(x => x.styrke === 'sikker')
           const mulig = r.filter(x => x.styrke !== 'sikker')
           const aktiv = valgt && valgt.uid === m.uid && valgt.mappe === m.mappe
+          const mk = markeret.has(nøgle(m))
           return (
             <div key={`${m.mappe}:${m.uid}`} onClick={() => åbn(m)}
-              style={{ padding: '10px 14px', borderBottom: '.5px solid var(--brd)', cursor: 'pointer', background: aktiv ? 'var(--pr-light, #eef4f8)' : 'transparent', borderLeft: m.laest ? '3px solid transparent' : '3px solid var(--pr)' }}>
+              style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '10px 14px', borderBottom: '.5px solid var(--brd)', cursor: 'pointer', background: aktiv || mk ? 'var(--pr-light, #eef4f8)' : 'transparent', borderLeft: m.laest ? '3px solid transparent' : '3px solid var(--pr)' }}>
+              <label onClick={e => e.stopPropagation()} style={{ padding: '6px 4px 6px 0', margin: '-6px 0', cursor: 'pointer', flexShrink: 0 }}>
+                <input type="checkbox" checked={mk} onChange={() => skiftMarkering(m)} style={{ width: 16, height: 16, cursor: 'pointer', margin: 0 }} />
+              </label>
+              <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 12 }}>
                 <span style={{ color: 'var(--muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {erSendt ? `Til: ${(m.til || []).map(navnAf).join(', ')}` : navnAf(m.fra)}
@@ -159,6 +217,7 @@ IMAP_HOST = cp17.nordicway.dk`}</pre>
                   )}
                 </div>
               )}
+              </div>
             </div>
           )
         })}
