@@ -224,6 +224,21 @@ async function vedhaeftning(klient, res, { mappe = 'INBOX', uid, part }) {
   } finally { lock.release() }
 }
 
+// Flytter en mail til papirkurven (sletter aldrig permanent – den kan hentes tilbage i Roundcube)
+async function slet(klient, { mappe = 'INBOX', uid }) {
+  if (!uid) throw Object.assign(new Error('Mail mangler'), { status: 400 })
+  const m = await mapper(klient)
+  const papirkurv = (m.find(x => x.special === '\\Trash') || m.find(x => /(^|\.)(trash|papirkurv|deleted messages|deleted items)$/i.test(x.sti)))?.sti
+  if (!papirkurv) throw Object.assign(new Error('Fandt ingen papirkurv på mailserveren'), { status: 500 })
+  if (papirkurv === mappe) throw Object.assign(new Error('Mailen ligger allerede i papirkurven'), { status: 400 })
+  const lock = await klient.getMailboxLock(mappe)
+  try {
+    const r = await klient.messageMove(String(uid), papirkurv, { uid: true })
+    if (!r) throw Object.assign(new Error('Mailen findes ikke længere'), { status: 404 })
+    return { ok: true, papirkurv }
+  } finally { lock.release() }
+}
+
 async function send(klient, { til, cc, emne, tekst, citatIntro, citatTekst, inReplyTo, references }) {
   const modtagere = String(til || '').split(/[,;]/).map(s => s.trim()).filter(Boolean)
   const ccListe = String(cc || '').split(/[,;]/).map(s => s.trim()).filter(Boolean)
@@ -286,6 +301,9 @@ export default async function handler(req, res) {
   try {
     const svar = await medImap(async klient => {
       switch (action) {
+        case 'slet':
+          if (req.method !== 'POST') throw Object.assign(new Error('Brug POST'), { status: 405 })
+          return await slet(klient, req.body || {})
         case 'ulaeste': {
           const st = await klient.status('INBOX', { unseen: true })
           return { ulaeste: st.unseen || 0 }

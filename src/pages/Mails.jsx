@@ -173,7 +173,12 @@ IMAP_HOST = cp17.nordicway.dk`}</pre>
   const visning = valgt && (
     <div className="card" style={{ minWidth: 0 }}>
       <MailVisning key={`${valgt.mappe}:${valgt.uid}`} mail={valgt} sager={sager} minAdresse={data?.minAdresse}
-        onLuk={() => setValgt(null)} onAendret={async () => {
+        onLuk={() => setValgt(null)}
+        onSlettet={m => {
+          setData(d => ({ ...d, total: Math.max(0, d.total - 1), mails: d.mails.filter(x => !(x.uid === m.uid && x.mappe === m.mappe)) }))
+          setValgt(null)
+        }}
+        onAendret={async () => {
           setLinks(await hentLinks({ messageIds: mails.map(m => m.messageId).filter(Boolean) }))
           hent({ stille: true })
         }} toast={toast} />
