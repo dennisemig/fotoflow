@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { laesMail, sletMail, meldMailsAendret, sendMail, hentVedhaeftning, tilknyt, fjernFraSag, hentLinks } from '../lib/mail'
+import { laesMail, sletMail, gendanMail, meldMailsAendret, sendMail, hentVedhaeftning, tilknyt, fjernFraSag, hentLinks } from '../lib/mail'
 import { matchMails, mailNoegle } from '../lib/mailMatch'
 import { signaturHtml } from '../../api/_lib/signatur.js'
 
@@ -105,7 +105,7 @@ function citatIntro(mail) {
  * sager:  sager der kan vælges ved tilknytning (id, adresse, ...)
  * sagId:  hvis visningen står på en sag (svar tilknyttes sagen, og mailen kan fjernes fra den)
  */
-export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk, onAendret, onSlettet, toast = () => {} }) {
+export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk, onAendret, onSlettet, iPapirkurv = false, toast = () => {} }) {
   const navigate = useNavigate()
   const [fuld, setFuld] = useState(null)
   const [fejl, setFejl] = useState(null)
@@ -178,6 +178,16 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
       meldMailsAendret()
       onSlettet?.(m)
     } catch (e) { toast(`Kunne ikke slette: ${e.message}`); setSletter(false) }
+  }
+
+  async function gendan() {
+    setSletter(true)
+    try {
+      await gendanMail(m.mappe, m.uid)
+      toast('↩ Mailen er flyttet tilbage til indbakken')
+      meldMailsAendret()
+      onSlettet?.(m)
+    } catch (e) { toast(`Kunne ikke gendanne: ${e.message}`); setSletter(false) }
   }
 
   async function knyt(id) {
@@ -262,7 +272,9 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
         <button className="btn btn-primary btn-sm" onClick={() => startSvar(false)} disabled={!fuld}>↩ Svar</button>
         <button className="btn btn-outline btn-sm" onClick={() => startSvar(true)} disabled={!fuld}>↩↩ Svar alle</button>
         <button className="btn btn-outline btn-sm" onClick={videresend} disabled={!fuld}>→ Videresend</button>
-        <button className="btn btn-red btn-sm" style={{ marginLeft: 'auto' }} onClick={slet} disabled={sletter}>{sletter ? 'Sletter...' : '🗑 Slet'}</button>
+        {iPapirkurv
+          ? <button className="btn btn-green btn-sm" style={{ marginLeft: 'auto' }} onClick={gendan} disabled={sletter}>{sletter ? 'Flytter...' : '↩ Gendan til indbakke'}</button>
+          : <button className="btn btn-red btn-sm" style={{ marginLeft: 'auto' }} onClick={slet} disabled={sletter}>{sletter ? 'Sletter...' : '🗑 Slet'}</button>}
       </div>
 
       {svar && (

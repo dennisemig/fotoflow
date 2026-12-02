@@ -9,14 +9,17 @@ import { lydSlaaetTil, saetLyd } from '../lib/ding'
 
 const DELT_MIN_BREDDE = 1100
 
+const erPapirkurv = m => m?.special === '\\Trash' || /(^|\.)(trash|papirkurv|deleted messages|deleted items)$/i.test(m?.sti || '')
+
 function mappeNavn(m) {
   if (m.sti === 'INBOX') return 'Indbakke'
+  if (erPapirkurv(m)) return '🗑 Papirkurv'
   if (m.special === '\\Sent' || /sent$/i.test(m.sti)) return 'Sendt post'
   if (m.special === '\\Archive' || /arc?hive?$|arkiv$/i.test(m.sti)) return 'Arkiv'
   return m.navn
 }
-const SKJULTE = ['\\Junk', '\\Trash', '\\Drafts']
-const synlig = m => !SKJULTE.includes(m.special) && !/(spam|junk|trash|papirkurv|drafts|kladder)$/i.test(m.sti)
+const SKJULTE = ['\\Junk', '\\Drafts']
+const synlig = m => erPapirkurv(m) || (!SKJULTE.includes(m.special) && !/(spam|junk|drafts|kladder)$/i.test(m.sti))
 
 export default function Mails() {
   const [params, setParams] = useSearchParams()
@@ -42,7 +45,8 @@ export default function Mails() {
     return () => window.removeEventListener('resize', f)
   }, [])
 
-  useEffect(() => { hentMapper().then(d => setMapper(d.mapper.filter(synlig))).catch(() => {}) }, [])
+  // Papirkurven står altid sidst
+  useEffect(() => { hentMapper().then(d => setMapper(d.mapper.filter(synlig).sort((a, b) => erPapirkurv(a) - erPapirkurv(b)))).catch(() => {}) }, [])
 
   const hent = useCallback(async ({ stille = false } = {}) => {
     if (!stille) setHenter(true)
@@ -172,7 +176,7 @@ IMAP_HOST = cp17.nordicway.dk`}</pre>
 
   const visning = valgt && (
     <div className="card" style={{ minWidth: 0 }}>
-      <MailVisning key={`${valgt.mappe}:${valgt.uid}`} mail={valgt} sager={sager} minAdresse={data?.minAdresse}
+      <MailVisning key={`${valgt.mappe}:${valgt.uid}`} mail={valgt} iPapirkurv={erPapirkurv(mapper.find(x => x.sti === valgt.mappe))} sager={sager} minAdresse={data?.minAdresse}
         onLuk={() => setValgt(null)}
         onSlettet={m => {
           setData(d => ({ ...d, total: Math.max(0, d.total - 1), mails: d.mails.filter(x => !(x.uid === m.uid && x.mappe === m.mappe)) }))
