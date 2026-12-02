@@ -82,7 +82,7 @@ export default function SagMails({ sag, toast }) {
         <div className="modal-bg" onClick={e => e.target === e.currentTarget && setÅben(null)}>
           <div className="modal" style={{ width: 860 }}>
             <MailVisning mail={åben} sagId={sag.id} sager={[sag, ...sager.filter(s => s.id !== sag.id)]} minAdresse={res?.minAdresse}
-              onLuk={() => setÅben(null)} onAendret={hent} toast={toast} />
+              onLuk={() => setÅben(null)} onAendret={hent} onSlettet={() => { setÅben(null); hent() }} toast={toast} />
           </div>
         </div>
       )}
