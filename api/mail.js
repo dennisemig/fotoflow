@@ -227,27 +227,36 @@ async function vedhaeftning(klient, res, { mappe = 'INBOX', uid, part }) {
 // Flytter en mail til papirkurven (sletter aldrig permanent – den kan hentes tilbage i Roundcube)
 const findPapirkurv = m => (m.find(x => x.special === '\\Trash') || m.find(x => /(^|\.)(trash|papirkurv|deleted messages|deleted items)$/i.test(x.sti)))?.sti
 
-async function slet(klient, { mappe = 'INBOX', uid }) {
-  if (!uid) throw Object.assign(new Error('Mail mangler'), { status: 400 })
+// Accepterer én uid eller en liste (uids), så flere mails kan flyttes på én gang
+function uidListe({ uid, uids }) {
+  const l = (Array.isArray(uids) ? uids : uid != null ? [uid] : []).map(Number).filter(n => Number.isInteger(n) && n > 0)
+  if (!l.length) throw Object.assign(new Error('Mail mangler'), { status: 400 })
+  if (l.length > 500) throw Object.assign(new Error('Højst 500 mails ad gangen'), { status: 400 })
+  return l.join(',')
+}
+
+async function slet(klient, { mappe = 'INBOX', uid, uids }) {
+  const sæt = uidListe({ uid, uids })
   const papirkurv = findPapirkurv(await mapper(klient))
   if (!papirkurv) throw Object.assign(new Error('Fandt ingen papirkurv på mailserveren'), { status: 500 })
   if (papirkurv === mappe) throw Object.assign(new Error('Mailen ligger allerede i papirkurven'), { status: 400 })
   const lock = await klient.getMailboxLock(mappe)
   try {
-    const r = await klient.messageMove(String(uid), papirkurv, { uid: true })
+    const r = await klient.messageMove(sæt, papirkurv, { uid: true })
     if (!r) throw Object.assign(new Error('Mailen findes ikke længere'), { status: 404 })
-    return { ok: true, papirkurv }
+    return { ok: true, papirkurv, antal: sæt.split(',').length }
   } finally { lock.release() }
 }
 
-// Flytter en mail fra papirkurven tilbage til indbakken
-async function gendan(klient, { mappe, uid }) {
-  if (!uid || !mappe) throw Object.assign(new Error('Mail mangler'), { status: 400 })
+// Flytter mails fra papirkurven tilbage til indbakken
+async function gendan(klient, { mappe, uid, uids }) {
+  if (!mappe) throw Object.assign(new Error('Mail mangler'), { status: 400 })
+  const sæt = uidListe({ uid, uids })
   const lock = await klient.getMailboxLock(mappe)
   try {
-    const r = await klient.messageMove(String(uid), 'INBOX', { uid: true })
+    const r = await klient.messageMove(sæt, 'INBOX', { uid: true })
     if (!r) throw Object.assign(new Error('Mailen findes ikke længere'), { status: 404 })
-    return { ok: true }
+    return { ok: true, antal: sæt.split(',').length }
   } finally { lock.release() }
 }
 
