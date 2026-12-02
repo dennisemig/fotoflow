@@ -2,12 +2,28 @@ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 
 const TAGS = [
-  'Alrum', 'Andet', 'Badeværelse', 'Bryggers', 'Disponibelt rum',
+  'Alrum', 'Altan', 'Andet', 'Badeværelse', 'Bryggers', 'Carport', 'Disponibelt rum',
   'Entré', 'Facade', 'Gang', 'Garage', 'Have',
-  'Kælder', 'Kontor', 'Køkken', 'Luftfoto', 'Plantegning',
-  'Soveværelse', 'Stue', 'Terrasse', 'Toilet', 'Trapperum',
-  'Udsigt', 'Værelse'
+  'Kælder', 'Kontor', 'Køkken', 'Luftfoto', 'Overdækket terrasse', 'Plantegning',
+  'Skur', 'Soveværelse', 'Stue', 'Terrasse', 'Toilet', 'Trapperum',
+  'Udestue', 'Udsigt', 'Værelse', 'Walk-in'
 ]
+
+// Egne tags huskes i browseren, så de kan genbruges på andre sager
+const EGNE_NØGLE = 'fotoflow_egne_tags'
+function hentEgneTags() {
+  try { const l = JSON.parse(localStorage.getItem(EGNE_NØGLE) || '[]'); return Array.isArray(l) ? l.filter(t => typeof t === 'string') : [] } catch { return [] }
+}
+function gemEgetTag(tag) {
+  const l = [tag, ...hentEgneTags().filter(t => t.toLowerCase() !== tag.toLowerCase())].slice(0, 30)
+  try { localStorage.setItem(EGNE_NØGLE, JSON.stringify(l)) } catch {}
+  return l
+}
+// Retter skrivemåden til et eksisterende tag, hvis det kun afviger på store/små bogstaver
+const rensTag = (t, kendte) => {
+  const r = String(t || '').trim().replace(/\s+/g, ' ').slice(0, 40)
+  return kendte.find(k => k.toLowerCase() === r.toLowerCase()) || r
+}
 
 export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint, mwTokenUrl, mwSecret, mwShopNo, toast, onMwUploadet }) {
   const [uploads, setUploads] = useState([])
@@ -18,6 +34,10 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
   const [editTag, setEditTag] = useState(null)
   const [sending, setSending] = useState(false)
   const [showBulkTag, setShowBulkTag] = useState(false)
+  const [egneTags, setEgneTags] = useState(hentEgneTags)
+  const [nytTag, setNytTag] = useState('') // feltet i "Tag valgte"
+  const [egetTagFor, setEgetTagFor] = useState(null) // billede-id hvor der skrives et eget tag
+  const [egetTagTekst, setEgetTagTekst] = useState('')
   const fileInputRef = useRef()
   const bulkTagRef = useRef()
 
@@ -179,6 +199,18 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
   })
 
   const alleValgt = uploads.length > 0 && valgte.size === uploads.length
+  // Faste tags + egne tags (gemte og dem, der allerede bruges på sagens billeder)
+  const alleTags = [...TAGS]
+  for (const t of [...egneTags, ...uploads.map(u => u.bruger_tag)]) if (t && !alleTags.some(k => k.toLowerCase() === t.toLowerCase())) alleTags.push(t)
+  alleTags.sort((a, b) => a.localeCompare(b, 'da'))
+
+  function brugEgetTag(tekst) {
+    const t = rensTag(tekst, alleTags)
+    if (!t) return null
+    if (!TAGS.includes(t)) setEgneTags(gemEgetTag(t))
+    return t
+  }
+
   const tagColor = tag => {
     const colors = { 'Facade': '#3b82f6', 'Have': '#22c55e', 'Terrasse': '#84cc16', 'Stue': '#f59e0b', 'Køkken': '#ef4444', 'Badeværelse': '#06b6d4', 'Soveværelse': '#8b5cf6', 'Plantegning': '#6b7280', 'Luftfoto': '#0ea5e9', 'Entré': '#f97316', 'Udsigt': '#14b8a6' }
     return colors[tag] || '#3A4A5A'
@@ -247,7 +279,15 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
                       <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', padding: '4px 8px 8px' }}>
                         Sæt tag på {valgte.size} billede{valgte.size !== 1 ? 'r' : ''}
                       </div>
-                      {TAGS.map(t => (
+                      <form onSubmit={e => { e.preventDefault(); const t = brugEgetTag(nytTag); if (t) { setBulkTagOnValgte(t); setNytTag('') } }}
+                        onMouseDown={e => e.stopPropagation()}
+                        style={{ display: 'flex', gap: 6, padding: '0 4px 8px', borderBottom: '1px solid var(--brd)', marginBottom: 6 }}>
+                        <input value={nytTag} onChange={e => setNytTag(e.target.value)} placeholder="Eget tag..." maxLength={40}
+                          style={{ flex: 1, minWidth: 0, padding: '6px 8px', border: '1px solid var(--brd)', borderRadius: 6, fontSize: 13, fontFamily: 'inherit' }} />
+                        <button type="submit" className="btn btn-primary btn-sm" disabled={!nytTag.trim()} style={{ fontSize: 12 }}>Sæt</button>
+                      </form>
+                      <div style={{ maxHeight: 320, overflowY: 'auto' }}>
+                      {alleTags.map(t => (
                         <div
                           key={t}
                           onMouseDown={e => { e.preventDefault(); e.stopPropagation(); setBulkTagOnValgte(t) }}
@@ -258,6 +298,7 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
                           {t}
                         </div>
                       ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -326,16 +367,29 @@ export default function BilledeGalleri({ sagId, sagAdresse, mwNummer, mwEndpoint
                         <div style={{ fontSize: 11, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 6, color: 'var(--tx)' }} title={u.filnavn}>
                           {u.filnavn}
                         </div>
-                        {editTag === u.id ? (
+                        {egetTagFor === u.id ? (
+                          <form onClick={e => e.stopPropagation()}
+                            onSubmit={e => { e.preventDefault(); const t = brugEgetTag(egetTagTekst); if (t) setTag(u.id, t); setEgetTagFor(null) }}>
+                            <input autoFocus value={egetTagTekst} onChange={e => setEgetTagTekst(e.target.value)} maxLength={40}
+                              placeholder="Skriv eget tag + Enter"
+                              onBlur={() => { const t = brugEgetTag(egetTagTekst); if (t) setTag(u.id, t); setEgetTagFor(null) }}
+                              onKeyDown={e => { if (e.key === 'Escape') { setEgetTagTekst(''); setEgetTagFor(null) } }}
+                              style={{ width: '100%', boxSizing: 'border-box', padding: '4px 6px', borderRadius: 6, border: '1.5px solid var(--pr)', fontSize: 11, fontFamily: 'inherit' }} />
+                          </form>
+                        ) : editTag === u.id ? (
                           <div onClick={e => e.stopPropagation()}>
                             <select
                               autoFocus
                               value={u.bruger_tag || ''}
-                              onChange={e => setTag(u.id, e.target.value)}
+                              onChange={e => {
+                                if (e.target.value === '__eget__') { setEgetTagTekst(''); setEgetTagFor(u.id); setEditTag(null); return }
+                                setTag(u.id, e.target.value)
+                              }}
                               onBlur={() => setEditTag(null)}
                               style={{ width: '100%', padding: '4px 6px', borderRadius: 6, border: '1.5px solid var(--pr)', fontSize: 11, fontFamily: 'inherit' }}>
                               <option value="">— Vælg tag —</option>
-                              {TAGS.map(t => <option key={t} value={t}>{t}</option>)}
+                              <option value="__eget__">✎ Eget tag...</option>
+                              {alleTags.map(t => <option key={t} value={t}>{t}</option>)}
                             </select>
                           </div>
                         ) : (
