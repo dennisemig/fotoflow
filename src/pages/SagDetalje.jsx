@@ -7,11 +7,12 @@ import SagMails from '../components/SagMails'
 import { gemKmForSag } from '../lib/km'
 import { hentMaeglere, gemMaegler, tilfoejMaeglerHvisNy, normEmail } from '../lib/maeglere'
 import { venterPaaSelger, skalKontaktes, markerSelgerKontaktet } from '../lib/selger'
+import { useUnderSager, ForaelderBanner, UnderSagerKort, UnderSagModal } from '../components/UnderSag'
 
 const TYPES = ['ejendom', 'portræt', 'bryllup', 'event', 'mode', 'produkt']
 // Kan bruges som egen side (/sager/:id) eller indlejret i højre halvdel af Sager-listen
 // (sagId + embedded). onChanged kaldes når sagen er ændret, så listen kan opdatere sig.
-export default function SagDetalje({ sagId, embedded = false, onClose, onChanged }) {
+export default function SagDetalje({ sagId, embedded = false, onClose, onChanged, onOpenSag }) {
   const params = useParams()
   const id = sagId || params.id
   const navigate = useNavigate()
@@ -31,7 +32,11 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
   const [editForm, setEditForm] = useState({})
   const [maeglere, setMaeglere] = useState([]) // kundens mæglere
   const [nyMaegler, setNyMaegler] = useState(null) // formular til ny mægler, null = lukket
+  const [visUnderSagModal, setVisUnderSagModal] = useState(false)
   const { toasts, toast } = useToast()
+  const { foraelder, under, klar: underSagerKlar, hentIgen: hentUnderSager } = useUnderSager(sag)
+  // Åbn en anden sag (hovedsag/under-sag): i delt visning skiftes højre halvdel, ellers ny side
+  const åbnSag = sid => onOpenSag ? onOpenSag(sid) : navigate(`/sager/${sid}`)
 
   useEffect(() => {
     fetchSag(); fetchFreelancere(); fetchKunder()
@@ -204,6 +209,27 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
   }
   async function updateStatus(status) { await supabase.from('sager').update({ status }).eq('id', id); setSag(s => ({ ...s, status })); onChanged?.(); toast('✓ Status opdateret') }
   async function sletSag() { if (!confirm('Slet sagen permanent?')) return; await supabase.from('sager').delete().eq('id', id); onChanged?.(); if (embedded) onClose?.(); else navigate('/sager') }
+  async function underSagOprettet(ny) {
+    setVisUnderSagModal(false)
+    hentUnderSager(); onChanged?.()
+    const fl = ny.freelancer_id && freelancere.find(f => f.id === ny.freelancer_id)
+    if (fl?.email) {
+      await fetch('/api/send-notification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'freelancer_booking',
+          mægler: {
+            email: fl.email, navn: fl.navn, adresse: ny.adresse,
+            dato: new Date(ny.dato + 'T12:00:00').toLocaleDateString('da-DK', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+            tidspunkt: ny.tidspunkt ? String(ny.tidspunkt).slice(0, 5) : '—',
+            type: ny.type, noter: ny.noter
+          }
+        })
+      }).catch(() => {})
+    }
+    toast(`✓ Under-sag booket ${new Date(ny.dato + 'T12:00:00').toLocaleDateString('da-DK')}${fl ? ` – mail sendt til ${fl.navn}` : ''}`)
+  }
   async function bookFreelancer(fId) { await bookFreelancerOgSendMail(fId) }
   async function fjernFreelancer() { await supabase.from('sager').update({ freelancer_id: null }).eq('id', id); setFreelancer(null); setSag(s => ({ ...s, freelancer_id: null })); onChanged?.(); toast('Fjernet') }
 
@@ -238,6 +264,8 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
           </span>
         )}
       </div>
+
+      <ForaelderBanner foraelder={foraelder} onOpenSag={åbnSag} />
 
       {/* Booking hvor VANIA skal kontakte sælger, og der er endnu ikke sat dato */}
       {venterPaaSelger(sag) && (
@@ -473,6 +501,10 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {!sag.parent_sag_id && (
+            <UnderSagerKort under={under} klar={underSagerKlar} onOpenSag={åbnSag} onNy={() => setVisUnderSagModal(true)} />
+          )}
+
           <div className="card">
             <div className="section-hd">Tilknyttet freelancer</div>
             {freelancer ? (
@@ -535,6 +567,10 @@ export default function SagDetalje({ sagId, embedded = false, onClose, onChanged
           )}
         </div>
       </div>
+
+      {visUnderSagModal && (
+        <UnderSagModal sag={sag} freelancere={freelancere} toast={toast} onClose={() => setVisUnderSagModal(false)} onOprettet={underSagOprettet} />
+      )}
 
       {showBookModal && (
         <div className="modal-bg" onClick={e => e.target === e.currentTarget && setShowBookModal(false)}>

@@ -68,9 +68,10 @@ export default function Sager() {
     const kolonner = 'id, adresse, dato, status, type, kunde_id, freelancer_id, created_at, maegler_navn, maegler_email, maegler_firma, maegler_sagsnummer, noter, tillaeg'
     let { data: sagerData, error } = await supabase
       .from('sager')
-      .select(`${kolonner}, ${selgerFelter}`)
+      .select(`${kolonner}, parent_sag_id, ${selgerFelter}`)
       .order('dato', { ascending: false })
-    // Sælger-kolonnerne findes ikke før supabase-kontakt-selger.sql er kørt → hent uden dem
+    // Sælger-/under-sag-kolonnerne findes ikke før SQL'en er kørt → hent uden dem
+    if (error) ({ data: sagerData, error } = await supabase.from('sager').select(`${kolonner}, ${selgerFelter}`).order('dato', { ascending: false }))
     if (error) ({ data: sagerData, error } = await supabase.from('sager').select(kolonner).order('dato', { ascending: false }))
 
     if (error) { console.error('Sager fejl:', error); setLoading(false); return }
@@ -172,6 +173,7 @@ export default function Sager() {
                   <div style={{ flex: 1, minWidth: 0, fontWeight: 600, fontSize: 15 }}>
                     {s.adresse || '—'}
                     {harNoegleTillaeg(s) && <span title="Nøgleafhentning" style={{ marginLeft: 6 }}>🔑</span>}
+                    {s.parent_sag_id && <span title="Under-sag (genbesøg på en eksisterende sag)" style={{ marginLeft: 6, fontSize: 11, color: 'var(--muted)', border: '.5px solid var(--brd)', borderRadius: 10, padding: '1px 6px', fontWeight: 400 }}>↳ under-sag</span>}
                   </div>
                   <span className={`badge badge-${badgeClass(s.status)}`} style={{ flexShrink: 0 }}>{statusLabel(s.status)}</span>
                 </div>
@@ -208,6 +210,7 @@ export default function Sager() {
                     <td>
                       {s.adresse || '—'}
                       {harNoegleTillaeg(s) && <span title="Nøgleafhentning" style={{ marginLeft: 6 }}>🔑</span>}
+                    {s.parent_sag_id && <span title="Under-sag (genbesøg på en eksisterende sag)" style={{ marginLeft: 6, fontSize: 11, color: 'var(--muted)', border: '.5px solid var(--brd)', borderRadius: 10, padding: '1px 6px', fontWeight: 400 }}>↳ under-sag</span>}
                       {s.noter && (
                         <div title={s.noter} style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>📝 {s.noter}</div>
                       )}
@@ -228,7 +231,7 @@ export default function Sager() {
       </div>
       {delt && (
         <div style={{ position: 'sticky', top: 70, maxHeight: 'calc(100vh - 86px)', overflowY: 'auto', background: 'var(--bg)', border: '.5px solid var(--brd)', borderRadius: 12, padding: 16 }}>
-          <SagDetalje key={valgtId} sagId={valgtId} embedded onClose={() => sætParam('sag', '')} onChanged={() => fetchSager({ stille: true })} />
+          <SagDetalje key={valgtId} sagId={valgtId} embedded onClose={() => sætParam('sag', '')} onChanged={() => fetchSager({ stille: true })} onOpenSag={id => sætParam('sag', id)} />
         </div>
       )}
       </div>
