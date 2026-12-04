@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { laesMail, sletMail, gendanMail, meldMailsAendret, sendMail, hentVedhaeftning, tilknyt, fjernFraSag, hentLinks } from '../lib/mail'
 import { matchMails, mailNoegle } from '../lib/mailMatch'
 import { signaturHtml } from '../../api/_lib/signatur.js'
+import Vedhaeftninger, { tilAfsendelse, rydOp, fraMail } from './Vedhaeftninger'
 
 export const fmtDato = d => {
   if (!d) return ''
@@ -112,11 +113,15 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
   const [links, setLinks] = useState([])
   const [svar, setSvar] = useState(null) // { til, cc, emne, tekst }
   const [sender, setSender] = useState(false)
+  const [filer, setFiler] = useState([])
+  const uploader = filer.some(v => v.status === 'uploader')
+  const annullerSvar = () => { rydOp(filer); setFiler([]); setSvar(null) }
   const [vælgSag, setVælgSag] = useState(false)
   const [sagSøg, setSagSøg] = useState('')
 
   useEffect(() => {
     setFuld(null); setFejl(null); setSvar(null); setVælgSag(false)
+    setFiler(f => { rydOp(f); return [] })
     laesMail(mail.mappe, mail.uid).then(f => { setFuld(f); if (!mail.laest) meldMailsAendret() }).catch(e => setFejl(e.message))
     if (mail.messageId) hentLinks({ messageIds: [mail.messageId] }).then(setLinks)
     else setLinks([])
@@ -138,6 +143,7 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
     const cc = alle ? [...m.til, ...m.cc].map(a => a.email).filter(e => e && e !== mig && !til.includes(e)) : []
     const emne = /^(re|sv)\s*:/i.test(m.emne) ? m.emne : `Re: ${m.emne}`
     setSvar({ til: til.join(', '), cc: cc.join(', '), emne, tekst: '', citatIntro: citatIntro(m), citatTekst: rentTekst(m) })
+    setFiler(f => f.filter(v => v.kilde !== 'mail')) // et svar sender ikke den oprindelige mails filer med
   }
 
   function videresend() {
@@ -146,6 +152,8 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
       citatIntro: `---------- Videresendt mail ----------\nFra: ${navnAf(m.fra)} <${m.fra?.email}>\nDato: ${new Date(m.dato).toLocaleString('da-DK')}\nEmne: ${m.emne}`,
       citatTekst: rentTekst(m)
     })
+    // Den oprindelige mails vedhæftninger kommer med (kan fjernes igen)
+    setFiler(f => [...f.filter(v => v.kilde !== 'mail'), ...fraMail(m, m.vedhaeftninger)])
   }
 
   async function send() {
@@ -154,13 +162,15 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
       const r = await sendMail({
         til: svar.til, cc: svar.cc, emne: svar.emne, tekst: svar.tekst, citatIntro: svar.citatIntro, citatTekst: svar.citatTekst,
         inReplyTo: svar.videresend ? undefined : m.messageId,
-        references: svar.videresend ? undefined : [...(m.references || []), m.messageId].filter(Boolean)
+        references: svar.videresend ? undefined : [...(m.references || []), m.messageId].filter(Boolean),
+        vedhaeftninger: tilAfsendelse(filer)
       })
       // Svaret hører til de samme sager som mailen (og sagen vi står på)
       const sagIds = new Set([...tilknyttedeIds, ...(sagId ? [sagId] : []), ...forslag.filter(f => f.styrke === 'sikker').map(f => f.sagId)])
       for (const id of sagIds) await tilknyt({ messageId: r.messageId, mappe: r.sendtMappe, uid: null, emne: svar.emne, fra: { navn: 'Mig' }, dato: new Date().toISOString() }, id).catch(() => {})
       toast(r.sendtMappe ? '✓ Sendt og gemt i Sendt post' : '✓ Sendt')
       setSvar(null)
+      setFiler([])
       onAendret?.()
     } catch (e) {
       toast(`Kunne ikke sende: ${e.message}`)
@@ -285,6 +295,8 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
           <textarea autoFocus value={svar.tekst} onChange={e => setSvar(s => ({ ...s, tekst: e.target.value }))}
             placeholder="Skriv din besked..."
             style={{ width: '100%', minHeight: 160, padding: 10, border: '1px solid var(--brd)', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', resize: 'vertical' }} />
+          <Vedhaeftninger value={filer} onChange={setFiler} disabled={sender}
+            sagIds={sagId ? [sagId] : [...tilknyttedeIds, ...forslag.filter(f => f.styrke === 'sikker').map(f => f.sagId)].filter((x, i, a) => a.indexOf(x) === i).slice(0, 3)} />
           {/* Signaturen sættes på af serveren – her vises den bare */}
           <div style={{ padding: '4px 10px 0', transform: 'scale(.9)', transformOrigin: 'left top' }} dangerouslySetInnerHTML={{ __html: signaturHtml({ appUrl: window.location.origin }) }} />
           {svar.citatTekst && (
@@ -294,8 +306,8 @@ export default function MailVisning({ mail, sager = [], sagId, minAdresse, onLuk
             </details>
           )}
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button className="btn btn-green" onClick={send} disabled={sender || !svar.til.trim() || !(svar.tekst.trim() || svar.citatTekst)}>{sender ? 'Sender...' : '✉ Send'}</button>
-            <button className="btn btn-outline" onClick={() => setSvar(null)}>Annuller</button>
+            <button className="btn btn-green" onClick={send} disabled={sender || uploader || !svar.til.trim() || !(svar.tekst.trim() || svar.citatTekst || filer.length)}>{sender ? 'Sender...' : uploader ? 'Uploader filer...' : '✉ Send'}</button>
+            <button className="btn btn-outline" onClick={annullerSvar} disabled={sender}>Annuller</button>
           </div>
           <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>Sendes fra {minAdresse || 'din mail'} og gemmes i Sendt post.</div>
         </div>

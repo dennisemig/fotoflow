@@ -14,7 +14,7 @@ import MailComposer from 'nodemailer/lib/mail-composer/index.js'
 import { kraevAdminLogin } from './_lib/mail-login.js'
 import { mailHtml, mailTekst } from './_lib/signatur.js'
 
-export const config = { maxDuration: 30 }
+export const config = { maxDuration: 60 }
 
 const MAIL_USER = process.env.MAIL_USER
 const MAIL_PASS = process.env.MAIL_PASS
@@ -27,6 +27,15 @@ const MAIL_NAVN = process.env.MAIL_NAVN || 'Vania Graphics'
 const PR_SIDE = 50
 const MAX_SVAR_BYTES = 4 * 1024 * 1024 // vedhæftninger over dette kan ikke hentes gennem Vercel
 const MAX_INLINE_BYTES = 2.5 * 1024 * 1024 // indlejrede billeder i html (cid:) samlet
+const MAX_VEDHAEFT_BYTES = 20 * 1024 * 1024 // vedhæftninger på udgående mails i alt
+
+// Vedhæftninger til udgående mails ligger i Supabase Storage (bucket "sager"), fordi
+// Vercel højst tager imod 4,5 MB i et kald. Filer fra computer/telefon ligger i
+// mail-vedhaeftninger/ og slettes efter afsendelse; sagens billeder bliver liggende.
+const SUPABASE_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
+const ANON_KEY = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY
+const BUCKET = 'sager'
+const MIDLERTIDIG = 'mail-vedhaeftninger/'
 
 function nyKlient() {
   return new ImapFlow({
@@ -260,11 +269,67 @@ async function gendan(klient, { mappe, uid, uids }) {
   } finally { lock.release() }
 }
 
-async function send(klient, { til, cc, emne, tekst, citatIntro, citatTekst, inReplyTo, references }) {
+const gyldigSti = sti => typeof sti === 'string' && sti.length < 600 && !sti.startsWith('/') && !sti.split('/').includes('..')
+const storageUrl = sti => `${SUPABASE_URL}/storage/v1/object/authenticated/${BUCKET}/${sti.split('/').map(encodeURIComponent).join('/')}`
+
+// Henter filerne med brugerens eget login, så Storage-reglerne gælder som i appen
+// Vedhæftning fra en mail i indbakken (bruges når en mail videresendes)
+async function hentFraMail(klient, { mappe, uid, part }) {
+  const lock = await klient.getMailboxLock(String(mappe))
+  try {
+    const { meta, content } = await klient.download(String(uid), String(part), { uid: true })
+    const bidder = []
+    for await (const b of content) bidder.push(b)
+    return { indhold: Buffer.concat(bidder), type: meta.contentType }
+  } finally { lock.release() }
+}
+
+async function hentVedhaeftninger(liste, token, klient) {
+  if (!Array.isArray(liste) || !liste.length) return []
+  if (liste.length > 50) throw Object.assign(new Error('Højst 50 vedhæftninger'), { status: 400 })
+  const ud = []
+  let ialt = 0
+  for (const v of liste) {
+    if (v?.mappe && v?.uid && v?.part) {
+      const { indhold, type } = await hentFraMail(klient, v)
+      ialt += indhold.length
+      if (ialt > MAX_VEDHAEFT_BYTES) throw Object.assign(new Error(`Vedhæftningerne fylder over ${MAX_VEDHAEFT_BYTES / 1048576} MB – fjern nogle eller send dem i flere mails`), { status: 413 })
+      ud.push({ filename: String(v.filnavn || 'vedhaeftning').slice(0, 200), content: indhold, contentType: type || undefined })
+      continue
+    }
+    if (!gyldigSti(v?.sti)) throw Object.assign(new Error('Ugyldig vedhæftning'), { status: 400 })
+    const r = await fetch(storageUrl(v.sti), { headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` } })
+    if (!r.ok) throw Object.assign(new Error(`Kunne ikke hente vedhæftningen ${v.filnavn || v.sti} (${r.status}) – fjern den og vedhæft den igen`), { status: 502 })
+    const indhold = Buffer.from(await r.arrayBuffer())
+    ialt += indhold.length
+    if (ialt > MAX_VEDHAEFT_BYTES) throw Object.assign(new Error(`Vedhæftningerne fylder over ${MAX_VEDHAEFT_BYTES / 1048576} MB – fjern nogle eller send dem i flere mails`), { status: 413 })
+    ud.push({
+      filename: String(v.filnavn || v.sti.split('/').pop()).slice(0, 200),
+      content: indhold,
+      contentType: (typeof v.type === 'string' && v.type) || r.headers.get('content-type') || undefined
+    })
+  }
+  return ud
+}
+
+async function sletMidlertidige(liste, token) {
+  const stier = (liste || []).map(v => v?.sti).filter(s => gyldigSti(s) && s.startsWith(MIDLERTIDIG))
+  if (!stier.length) return
+  try {
+    await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}`, {
+      method: 'DELETE',
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefixes: stier })
+    })
+  } catch (e) { console.error('Kunne ikke rydde midlertidige vedhæftninger:', e.message) }
+}
+
+async function send(klient, { til, cc, emne, tekst, citatIntro, citatTekst, inReplyTo, references, vedhaeftninger }, token) {
   const modtagere = String(til || '').split(/[,;]/).map(s => s.trim()).filter(Boolean)
   const ccListe = String(cc || '').split(/[,;]/).map(s => s.trim()).filter(Boolean)
   if (!modtagere.length) throw Object.assign(new Error('Modtager mangler'), { status: 400 })
-  if (!String(tekst || '').trim() && !String(citatTekst || '').trim()) throw Object.assign(new Error('Beskeden er tom'), { status: 400 })
+  const filer = await hentVedhaeftninger(vedhaeftninger, token, klient)
+  if (!String(tekst || '').trim() && !String(citatTekst || '').trim() && !filer.length) throw Object.assign(new Error('Beskeden er tom'), { status: 400 })
 
   const domæne = (MAIL_USER.split('@')[1] || 'vaniagraphics.dk')
   const messageId = `<${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}@${domæne}>`
@@ -278,6 +343,7 @@ async function send(klient, { til, cc, emne, tekst, citatIntro, citatTekst, inRe
     messageId,
     inReplyTo: inReplyTo || undefined,
     references: refs.length ? refs.join(' ') : undefined,
+    attachments: filer.length ? filer : undefined,
     date: new Date()
   }
   const raw = await new MailComposer(opts).compile().build()
@@ -295,6 +361,7 @@ async function send(klient, { til, cc, emne, tekst, citatIntro, citatTekst, inRe
     sendtMappe = (m.find(x => x.special === '\\Sent') || m.find(x => /(^|\.)sent$/i.test(x.sti)))?.sti || null
     if (sendtMappe) await klient.append(sendtMappe, raw, ['\\Seen'])
   } catch (e) { console.error('Kunne ikke gemme i Sendt post:', e.message) }
+  await sletMidlertidige(vedhaeftninger, token)
 
   // Markér den mail vi svarede på som besvaret
   if (inReplyTo) {
@@ -341,7 +408,7 @@ export default async function handler(req, res) {
           return { ...await soeg(klient, req.body || {}), minAdresse: MAIL_USER.toLowerCase() }
         case 'send':
           if (req.method !== 'POST') throw Object.assign(new Error('Brug POST'), { status: 405 })
-          return await send(klient, req.body || {})
+          return await send(klient, req.body || {}, String(req.headers.authorization || '').replace(/^Bearer\s+/i, ''))
         default: throw Object.assign(new Error('Ukendt handling'), { status: 400 })
       }
     })
